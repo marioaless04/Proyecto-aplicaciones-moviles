@@ -16,6 +16,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<dynamic> txs = [];
   List<dynamic> cats = [];
   bool loading = true;
+  
+  // Variables para el filtro de fecha
+  DateTime selectedDate = DateTime.now();
+  List<dynamic> filteredTxs = [];
 
   @override
   void initState() {
@@ -34,6 +38,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         txs = t;
         loading = false;
       });
+      _filterTransactions();
     } on TokenExpiredException {
       // TokenExpiredException ahora viene únicamente de api.dart
       if (mounted) {
@@ -59,9 +64,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  void _filterTransactions() {
+    filteredTxs = txs.where((tx) {
+      // Asumiendo que las transacciones tienen un campo 'date' o 'created_at'
+      // Ajusta el nombre del campo según tu API
+      final dateString = tx['date'] ?? tx['created_at'] ?? '';
+      if (dateString.isEmpty) return false;
+      
+      try {
+        final txDate = DateTime.parse(dateString);
+        return txDate.year == selectedDate.year && 
+               txDate.month == selectedDate.month;
+      } catch (e) {
+        return false;
+      }
+    }).toList();
+  }
+
   double get balance {
     double inc = 0, exp = 0;
-    for (final t in txs) {
+    for (final t in filteredTxs) {
       if (t['type'] == 'income' || t['type'] == 'payroll' || t['type'] == 'other') {
         inc += (t['amount'] as num).toDouble();
       } else {
@@ -73,7 +95,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Map<int, double> get expenseByCategory {
     final map = <int, double>{};
-    for (final t in txs) {
+    for (final t in filteredTxs) {
       if (t['type'] == 'expense') {
         final cid = t['category_id'] as int;
         map[cid] = (map[cid] ?? 0) + (t['amount'] as num).toDouble();
@@ -156,6 +178,91 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  Widget _buildDateSelector() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Filtrar por mes',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: selectedDate,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime.now().add(const Duration(days: 365)),
+                        initialDatePickerMode: DatePickerMode.year,
+                        helpText: 'Seleccionar mes y año',
+                        fieldLabelText: 'Fecha',
+                      );
+                      
+                      if (picked != null) {
+                        setState(() {
+                          selectedDate = picked;
+                        });
+                        _filterTransactions();
+                      }
+                    },
+                    icon: const Icon(Icons.calendar_month),
+                    label: Text(
+                      '${_getMonthName(selectedDate.month)} ${selectedDate.year}',
+                      style: const TextStyle(fontWeight: FontWeight.w500),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  onPressed: () {
+                    setState(() {
+                      selectedDate = selectedDate.subtract(const Duration(days: 30));
+                    });
+                    _filterTransactions();
+                  },
+                  icon: const Icon(Icons.chevron_left),
+                  tooltip: 'Mes anterior',
+                ),
+                IconButton(
+                  onPressed: () {
+                    setState(() {
+                      selectedDate = selectedDate.add(const Duration(days: 30));
+                    });
+                    _filterTransactions();
+                  },
+                  icon: const Icon(Icons.chevron_right),
+                  tooltip: 'Mes siguiente',
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Transacciones: ${filteredTxs.length}',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Colors.grey[600],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _getMonthName(int month) {
+    const months = [
+      'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+      'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+    ];
+    return months[month - 1];
+  }
+
   @override
   Widget build(BuildContext context) {
     if (loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
@@ -182,7 +289,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
             context,
             MaterialPageRoute(builder: (_) => const TransactionFormScreen()),
           );
-          if (created == true) _load();
+          if (created == true) {
+            await _load();
+          }
         },
         child: const Icon(Icons.add),
       ),
@@ -191,11 +300,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            // Selector de fecha
+            _buildDateSelector(),
+            const SizedBox(height: 16),
+
             // Balance Card
             Card(
               child: ListTile(
-                title: const Text('Balance'),
-                subtitle: const Text('Ingresos - Gastos'),
+                title: const Text('Balance del mes'),
+                subtitle: Text('${_getMonthName(selectedDate.month)} ${selectedDate.year}'),
                 trailing: Text(
                   '\$${balance.toStringAsFixed(2)}',
                   style: TextStyle(
@@ -220,22 +333,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
             const SizedBox(height: 16),
 
-            Text('Transacciones recientes', style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              'Transacciones de ${_getMonthName(selectedDate.month)} ${selectedDate.year}', 
+              style: Theme.of(context).textTheme.titleMedium
+            ),
             const SizedBox(height: 8),
             
-            // Transacciones
-            if (txs.isEmpty)
-              const Card(
+            // Transacciones filtradas
+            if (filteredTxs.isEmpty)
+              Card(
                 child: Padding(
-                  padding: EdgeInsets.all(32.0),
+                  padding: const EdgeInsets.all(32.0),
                   child: Center(
                     child: Column(
                       children: [
-                        Icon(Icons.receipt_long, size: 48, color: Colors.grey),
-                        SizedBox(height: 8),
+                        const Icon(Icons.receipt_long, size: 48, color: Colors.grey),
+                        const SizedBox(height: 8),
                         Text(
-                          'No hay transacciones',
-                          style: TextStyle(color: Colors.grey, fontSize: 16),
+                          'No hay transacciones en ${_getMonthName(selectedDate.month)} ${selectedDate.year}',
+                          style: const TextStyle(color: Colors.grey, fontSize: 16),
+                          textAlign: TextAlign.center,
                         ),
                       ],
                     ),
@@ -243,7 +360,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               )
             else
-              ...txs.take(10).map((t) => TransactionCard(tx: t, onChanged: _load)),
+              ...filteredTxs.take(10).map((t) => TransactionCard(tx: t, onChanged: () {
+                _load();
+              })),
           ],
         ),
       ),
